@@ -698,7 +698,7 @@ async function listDevices(sel, inUse) {
   try {
     const ds = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
     $('ldev').innerHTML = ds.map(d => `<option value="${esc(d.deviceId)}">${esc(d.label || 'Microphone')}</option>`).join('') || '<option value="">Default</option>';
-    const pick = sel || (ds.find(d => /echo|wildlife|usb/i.test(d.label)) || {}).deviceId || inUse;
+    const pick = sel || (ds.find(d => /echo|wildlife|usb|audio control|2926:/i.test(d.label)) || {}).deviceId || inUse;
     if (pick) $('ldev').value = pick;
     return pick;
   } catch (e) { return null; }
@@ -739,7 +739,7 @@ async function startLive(devId) {
   $('lcalgo').disabled = live.rate < 90000;
   $('lmsg').textContent = live.rate < 90000 ? 'Live calibration needs 96 kHz or more to hear the 40 kHz calibrator. Use a hand-set offset instead, or calibrate with recordings.' : '';
   showBand();
-  if (!/echo|wildlife|usb/i.test(live.label)) $('lmsg').textContent += ' The microphone in use does not look like the Echo Meter; pick it under Microphone.';
+  if (!/echo|wildlife|usb|audio control|2926:/i.test(live.label)) $('lmsg').textContent += ' The microphone in use does not look like the Echo Meter; pick it under Microphone.';
   clearInterval(liveTimer); liveTimer = setInterval(updateLive, 125);
 }
 function stopLive() {
