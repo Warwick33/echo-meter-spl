@@ -712,7 +712,16 @@ async function startLive(devId) {
     const cons = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1, sampleRate: { ideal: 384000 } };
     if (devId) cons.deviceId = { exact: devId };
     live.stream = await navigator.mediaDevices.getUserMedia({ audio: cons });
-  } catch (e) { $('lmsg').textContent = `Microphone refused: ${e.name === 'NotAllowedError' ? 'permission was denied or blocked here' : e.message}.`; return; }
+  } catch (e) {
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent), android = /Android/.test(navigator.userAgent);
+    let tip = e.message;
+    if (e.name === 'NotAllowedError') tip = ios
+      ? 'permission was denied. Open the page directly in Safari (not inside another app), tap aA in the address bar, then Website Settings, Microphone, Allow, and reload. Also check Settings, Apps, Safari, Microphone is not set to Deny'
+      : android ? 'permission was denied. In Chrome tap the icon left of the address, then Permissions, Microphone, Allow, and reload. Also check Android Settings, Apps, Chrome, Permissions, Microphone'
+      : 'permission was denied. Click the icon left of the address bar, allow the microphone and reload';
+    else if (e.name === 'NotFoundError' || e.name === 'OverconstrainedError') tip = 'that microphone was not found. Plug it in, reload and pick it under Microphone';
+    $('lmsg').textContent = `Microphone refused: ${tip}.`; return;
+  }
   const tr = live.stream.getAudioTracks()[0], st = tr.getSettings ? tr.getSettings() : {};
   const want = await listDevices(devId, st.deviceId);
   if (!devId && want && st.deviceId && want !== st.deviceId) { stopLive(); return startLive(want); }
