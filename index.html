@@ -5,6 +5,9 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Echo Meter SPL</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1240e0">
+<link rel="apple-touch-icon" href="icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -251,6 +254,7 @@ li{margin:4px 0}
 <section class="band"><div class="wrap cols">
   <div class="panel sec">
     <h2>Live on an Android tablet</h2>
+    <p class="note" id="offline">This page keeps a copy on the device after the first visit, so it opens without a connection. To install it as an app, use Chrome's menu: Install app, or Add to Home screen.</p>
     <ol>
       <li>Plug the Echo Meter into the tablet's USB-C port. Close the Echo Meter app so it does not hold the microphone.</li>
       <li>Open this page in Chrome from an https address (not inside the Claude app), tap <b>Start</b> and allow the microphone.</li>
@@ -845,6 +849,7 @@ const roL = new ResizeObserver(() => { drawStrip(); drawSpec(); }); roL.observe(
 
 /* ---------- boot ---------- */
 showCal(); showBand(); showReading(shown);
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) { navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => { $('offline').textContent = 'Saved on this device: the page opens without a connection. To install it as an app, use Chrome\'s menu: Install app, or Add to Home screen.'; }).catch(() => {}); }
 setView(location.hash.slice(1));
 }
 </script>

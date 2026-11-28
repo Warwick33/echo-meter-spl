@@ -7,6 +7,8 @@ A single-page sound level meter for the Wildlife Acoustics Echo Meter Touch 2 Pr
 - **Filter band**: adjustable low and high cut-offs, applied to both modes.
 - **Calibration**: built-in offset from an Ultrasonic Calibrator recording (CAL mode, 48 dB SPL at 30 cm), plus live calibration and manual offsets.
 
+Works offline after the first visit and can be installed as an app (Chrome menu: Install app, or Add to Home screen).
+
 Everything runs in the browser. Readings, the log and calibrations are stored only in the browser of the device that made them; nothing is sent anywhere.
 
 Open the published page: https://warwick33.github.io/echo-meter-spl/
