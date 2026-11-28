@@ -1,0 +1,843 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Echo Meter SPL</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a field instrument for calibrated ultrasonic sound level
+   IDEA an engineering datasheet / sound level meter readout
+   PICTURE the live readout: big Fast level, 30 s level strip and spectrum with the filter band shaded
+   COLOUR cobalt title strip, white panels, ink black, pale cobalt zones, red for clipping
+   TYPE Space Grotesk for figures and headings, Inter for text
+   LAYOUT laptop/tablet: strip + tabs, readout left, charts right, then band, calibration, log; phone: stacked */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0c0c10,#e9ecf7);--mute:light-dark(#555a6b,#9aa2bd);--cob:light-dark(#1240e0,#6f8cff);--strip:light-dark(#1240e0,#13208a);--zone:light-dark(#eef2ff,#121a33);--rule:light-dark(#d5dcf2,#26305a);--warn:light-dark(#c4122f,#ff6b7f);--panel:light-dark(#ffffff,#0f1426);--band:light-dark(#ffe9a8,#4a3d12)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.fig-n,.calnum{font-family:"Space Grotesk",Inter,sans-serif;letter-spacing:-.02em;line-height:1.05}
+.strip{background:var(--strip);color:#fff;padding:16px max(5vw,16px) 0}
+.strip-in{max-width:1240px;margin:0 auto;display:flex;flex-wrap:wrap;gap:6px 24px;align-items:baseline;justify-content:space-between}
+h1{font-size:clamp(30px,5vw,44px);margin:0;font-weight:700}
+.strip p{margin:0;opacity:.9;font-size:15px}
+.tabs{max-width:1240px;margin:12px auto 0;display:flex;gap:4px}
+.tab{font:600 16px Inter,sans-serif;color:#fff;background:transparent;border:0;border-radius:6px 6px 0 0;padding:0 22px;min-height:46px;cursor:pointer;opacity:.85}
+.tab[aria-selected=true]{background:var(--bg);color:var(--cob);opacity:1}
+.tab:focus-visible{outline:3px solid #fff;outline-offset:-3px}
+.band{padding:clamp(20px,3vw,36px) max(5vw,16px)}
+.band+.band{padding-top:0}
+.wrap{max-width:1240px;margin:0 auto}
+.main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:24px;align-items:stretch}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:20px}
+.zone{background:var(--zone);border-color:transparent}
+.file{font-weight:600;overflow-wrap:anywhere}
+.when{color:var(--mute);font-size:14px}
+.big{display:flex;align-items:baseline;gap:10px;margin:14px 0 4px;flex-wrap:wrap}
+.fig-n{font-size:clamp(64px,11vw,104px);font-weight:700;color:var(--cob);font-variant-numeric:tabular-nums}
+.unit{font-family:"Space Grotesk",sans-serif;font-size:22px;font-weight:600}
+.cap{color:var(--mute);font-size:14px;margin:0 0 14px}
+.grid4{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--rule);border:1px solid var(--rule);border-radius:4px;overflow:hidden}
+.grid4 div{background:var(--panel);padding:10px 12px}
+.grid4 b{display:block;font:600 24px/1.1 "Space Grotesk",sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums}
+.grid4 span{font-size:13px;color:var(--mute)}
+.warn{color:var(--warn);font-weight:600;font-size:14px;margin:12px 0 0}
+.warn:empty{display:none}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 20px;border-radius:6px;border:2px solid var(--cob);background:var(--cob);color:#fff;font:600 16px Inter,sans-serif;cursor:pointer;margin:0}
+.btn.ghost{background:transparent;color:var(--cob)}
+.btn.small{min-height:44px;padding:0 14px;font-size:15px}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.btn:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid color-mix(in srgb,var(--cob) 45%,transparent);outline-offset:2px}
+.btn:active{transform:translateY(1px)}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px;align-items:center}
+.status{font-size:14px;color:var(--mute);margin:10px 0 0;min-height:1.4em}
+.sample{font-size:13px;color:var(--mute);margin:10px 0 0}
+.notice{background:var(--band);color:var(--ink);border-radius:6px;padding:12px 14px;font-size:14px;margin:0 0 16px}
+.notice:empty{display:none}
+.charts{display:flex;flex-direction:column;gap:18px}
+.charts .chart{flex:1;display:flex;flex-direction:column}
+.charts .fig{flex:1}
+.chart h2,.sec h2{font-size:22px;margin:0 0 4px}
+.fig{position:relative;min-height:260px;margin-top:8px}
+.fig.sm{min-height:200px}
+.fig>svg,.fig>canvas{position:absolute;inset:0;width:100%;height:100%}
+.chart.rec{display:flex;flex-direction:column}
+.chart.rec .fig{flex:1;min-height:300px}
+svg text{font:13px Inter,sans-serif;fill:var(--mute);paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:start}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:8px 6px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap}
+th{font-weight:600;color:var(--mute);font-size:13px}
+th:first-child,td:first-child{text-align:left}
+td.fl{white-space:normal;overflow-wrap:anywhere}
+tr.sel td{background:var(--zone)}
+tbody tr[data-i]{cursor:pointer}
+td.w{color:var(--warn);font-weight:600}
+.empty{color:var(--mute);padding:16px 0}
+label{display:block;font-size:14px;font-weight:500;margin:12px 0 4px}
+input[type=number],input[type=text],select{font:16px Inter,sans-serif;min-height:44px;padding:0 10px;border:1px solid var(--rule);border-radius:6px;background:var(--panel);color:var(--ink);width:100%}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.row3{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:12px}
+.calnum{font-size:36px;font-weight:700;color:var(--cob);margin:6px 0 2px}
+.calinfo{font-size:14px;color:var(--mute);margin:0}
+h3{font:600 17px Inter,sans-serif;margin:18px 0 0}
+details{margin-top:12px}
+summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:center}
+ol{padding-left:1.2em;margin:8px 0 0}
+li{margin:4px 0}
+.note{font-size:14px;color:var(--mute)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.bandnow{font:600 20px "Space Grotesk",sans-serif;margin:4px 0 0}
+.hide{display:none!important}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--mute);margin-right:6px}
+.on .dot{background:#18a957}
+@media(max-width:860px){.main,.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.panel{padding:16px}.fig{min-height:220px}table{font-size:13px}th,td{padding:6px 4px}.hide-s{display:none}.row3{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.tab{padding:0 16px}}
+</style>
+</head>
+<body>
+<header class="strip">
+  <div class="strip-in">
+    <h1>Echo Meter SPL</h1>
+    <p id="calline">Calibrated sound level for the Echo Meter Touch 2 Pro</p>
+  </div>
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" id="t-live" aria-selected="false" data-v="live">Live</button>
+    <button class="tab" role="tab" id="t-rec" aria-selected="true" data-v="recordings">Recordings</button>
+  </div>
+</header>
+
+<main>
+<!-- LIVE -->
+<section class="band" id="v-live"><div class="wrap">
+  <p class="notice" id="livenote"></p>
+  <div class="main">
+    <div class="panel zone" id="liveread">
+      <div class="file" id="lstate"><span class="dot"></span>Not listening</div>
+      <div class="when" id="lcap">Plug in the Echo Meter, then tap Start.</div>
+      <div class="big"><span class="fig-n" id="lfast">-</span><span class="unit" id="lunit">dB SPL</span></div>
+      <p class="cap" id="lcapt">Fast level (125 ms time weighting), unweighted, in the filter band</p>
+      <div class="grid4">
+        <div><b id="lleq">-</b><span>Leq since reset</span></div>
+        <div><b id="lmax">-</b><span>Lmax (Fast)</span></div>
+        <div><b id="ll90">-</b><span>L90 background</span></div>
+        <div><b id="lpk">-</b><span>Lpeak</span></div>
+      </div>
+      <p class="warn" id="lwarn"></p>
+      <div class="acts">
+        <button class="btn" id="lstart" type="button">Start</button>
+        <button class="btn ghost" id="lreset" type="button" disabled>Reset</button>
+        <button class="btn ghost" id="lsave" type="button" disabled>Save reading</button>
+      </div>
+      <label for="ldev">Microphone</label>
+      <select id="ldev"><option value="">Default (allow access first)</option></select>
+      <label for="lnote">Note for saved readings</label>
+      <input id="lnote" type="text" placeholder="Site, distance or device" maxlength="60">
+      <p class="status" id="lmsg" role="status"></p>
+    </div>
+    <div class="panel charts">
+      <div class="chart">
+        <h2>Last 30 seconds</h2>
+        <p class="cap" style="margin:0">Fast level in the filter band. Dashed line is Leq since reset.</p>
+        <div class="fig sm"><canvas id="cstrip"></canvas></div>
+      </div>
+      <div class="chart">
+        <h2>Spectrum</h2>
+        <p class="cap" style="margin:0" id="speccap">Live spectrum, relative dB. Shaded area is the filter band; drag across it to set a new band.</p>
+        <div class="fig sm"><canvas id="cspec" style="touch-action:none"></canvas></div>
+      </div>
+    </div>
+  </div>
+</div></section>
+
+<!-- RECORDINGS -->
+<section class="band" id="v-recordings"><div class="wrap main">
+  <div class="panel zone">
+    <div class="file" id="rfile">-</div>
+    <div class="when" id="rwhen"></div>
+    <div class="big"><span class="fig-n" id="rleq">-</span><span class="unit">dB SPL</span></div>
+    <p class="cap" id="rcapt">Leq, the energy-average level over the whole recording, unweighted, in the filter band</p>
+    <div class="grid4">
+      <div><b id="rmax">-</b><span>Lmax 125 ms</span></div>
+      <div><b id="rl90">-</b><span>L90 background</span></div>
+      <div><b id="rpk">-</b><span>Lpeak</span></div>
+      <div><b id="rdom">-</b><span>Main frequency</span></div>
+    </div>
+    <p class="warn" id="rwarn"></p>
+    <div class="acts">
+      <label class="btn" for="wavin">Measure a recording</label>
+      <input id="wavin" type="file" accept="audio/*,.wav" multiple class="hide">
+    </div>
+    <p class="status" id="status" role="status"></p>
+    <p class="sample" id="sample"></p>
+  </div>
+  <div class="panel chart rec">
+    <h2 id="ctitle">Level through the recording</h2>
+    <p class="cap" style="margin:0">125 ms levels in dB SPL. Dashed line is Leq; red marks show clipping at full scale.</p>
+    <div class="fig"><svg id="svg" role="img" aria-label="Sound level over time"></svg></div>
+  </div>
+</div></section>
+
+<!-- SHARED -->
+<section class="band"><div class="wrap cols">
+  <div class="panel sec">
+    <h2>Filter band</h2>
+    <p class="cap">Only sound between these frequencies is measured, in Live and in Recordings. Narrow it around your source to leave out birds, insects and handling noise.</p>
+    <div class="row2">
+      <div><label for="blo">Low cut (kHz)</label><input id="blo" type="number" min="0" max="190" step="0.5" value="8" inputmode="decimal"></div>
+      <div><label for="bhi">High cut (kHz)</label><input id="bhi" type="number" min="1" max="192" step="0.5" value="128" inputmode="decimal"></div>
+    </div>
+    <div class="chips">
+      <button class="btn ghost small" type="button" data-b="8,128">8 kHz up</button>
+      <button class="btn ghost small" type="button" data-b="15,30">Source 15 to 30 kHz</button>
+      <button class="btn ghost small" type="button" data-b="30,50">Calibrator 30 to 50 kHz</button>
+    </div>
+    <p class="bandnow" id="bandnow"></p>
+    <p class="note" id="bandnote">Keep each cut-off at least 25 % away from your source so it is not reduced (for a 21 kHz source: low cut 16 kHz or less, high cut 27 kHz or more). Closer than that, the filters start to take a few tenths of a dB, and about 3 dB right at a cut-off. A high cut above half the sample rate is ignored.</p>
+  </div>
+
+  <div class="panel sec zone">
+    <h2>Calibration</h2>
+    <h3>Recordings</h3>
+    <div class="calnum" id="caloff">+86.6 dB</div>
+    <p class="calinfo" id="calinfo"></p>
+    <h3>Live</h3>
+    <div class="calnum" id="lcaloff">Not set</div>
+    <p class="calinfo" id="lcalinfo">The live path through the tablet may have a different gain from the Echo Meter app, so calibrate it separately.</p>
+    <details>
+      <summary>Calibrate with the Ultrasonic Calibrator</summary>
+      <div class="row3">
+        <div><label for="cmode">Mode</label>
+          <select id="cmode"><option value="cal">CAL (steady)</option><option value="chirp">CHIRP (bursts)</option></select></div>
+        <div><label for="cdist">Distance (cm)</label><input id="cdist" type="number" min="5" step="1" value="30" inputmode="decimal"></div>
+        <div><label for="cref">Level at mic (dB SPL)</label><input id="cref" type="number" step="0.1" value="48" inputmode="decimal"></div>
+      </div>
+      <p class="note" id="crefnote">CAL mode spec: 48 dB SPL at 30 cm (plus or minus 3 dB). Hold the detector at 30 cm, aimed at the calibrator, away from walls and tables.</p>
+      <div class="acts">
+        <button class="btn" id="lcalgo" type="button" disabled>Calibrate live (listen 6 s)</button>
+        <label class="btn ghost" for="calin">Calibrate recordings from a .wav</label>
+        <input id="calin" type="file" accept="audio/*,.wav" class="hide">
+      </div>
+      <p class="status" id="calmsg" role="status"></p>
+      <h3>Or set the live offset by hand</h3>
+      <div class="acts" style="margin-top:8px">
+        <input id="lman" type="number" step="0.1" placeholder="Offset in dB, e.g. 86.6" inputmode="decimal" style="max-width:14em">
+        <button class="btn ghost small" id="lmanset" type="button">Use offset</button>
+        <button class="btn ghost small" id="reset" type="button">Reset both to built-in</button>
+      </div>
+    </details>
+  </div>
+</div></section>
+
+<section class="band"><div class="wrap panel sec">
+  <h2>Measurement log</h2>
+  <p class="cap">Newest first. Tap a recording row to show it again. Stored on this device only.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Recording or reading</th><th class="hide-s">Band kHz</th><th>Leq</th><th>Lmax</th><th class="hide-s">L90</th><th>Lpeak</th><th class="hide-s">Main kHz</th></tr></thead>
+    <tbody id="log"></tbody>
+  </table></div>
+  <div class="acts">
+    <button class="btn ghost" id="copy" type="button">Copy as CSV</button>
+    <button class="btn ghost" id="clear" type="button">Clear log</button>
+  </div>
+  <p class="status" id="logmsg" role="status"></p>
+</div></section>
+
+<section class="band"><div class="wrap cols">
+  <div class="panel sec">
+    <h2>Live on an Android tablet</h2>
+    <ol>
+      <li>Plug the Echo Meter into the tablet's USB-C port. Close the Echo Meter app so it does not hold the microphone.</li>
+      <li>Open this page in Chrome from an https address (not inside the Claude app), tap <b>Start</b> and allow the microphone.</li>
+      <li>Pick the Echo Meter under <b>Microphone</b>. Check the line under "Listening": it names the microphone actually in use and its sample rate.</li>
+      <li>At 96 kHz or more you get the full band and can calibrate live with the calibrator. At 48 kHz the tablet is down-sampling: only sound below about 22 kHz gets through, and the 40 kHz calibrator cannot be heard.</li>
+    </ol>
+  </div>
+  <div class="panel sec">
+    <h2>Recordings on any device</h2>
+    <ol>
+      <li>Record in the Echo Meter app with the same gain you calibrated at.</li>
+      <li>Export or share the recording to Files, open the <b>Recordings</b> tab and tap <b>Measure a recording</b>. Everything runs on the device; nothing is uploaded.</li>
+    </ol>
+    <p class="note">Calibration is exact at 40 kHz; the microphone's response at other frequencies (for example 20 kHz) may differ by a few dB. The calibrator itself is specified to plus or minus 3 dB. Results are unweighted (Z).</p>
+  </div>
+</div></section>
+</main>
+
+<script>
+{
+/*CORE-START*/
+const SPL = (() => {
+  const CHIRP_SPL_AT_10CM = 104, ABSORB = 1.3;
+
+  function parseWav(buf) {
+    const dv = new DataView(buf), u8 = new Uint8Array(buf);
+    const tag = o => String.fromCharCode(u8[o], u8[o + 1], u8[o + 2], u8[o + 3]);
+    if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('Not a WAV file');
+    let o = 12, fmt = null, data = null, guano = '';
+    while (o + 8 <= buf.byteLength) {
+      const id = tag(o), sz = dv.getUint32(o + 4, true), b = o + 8;
+      if (id === 'fmt ') fmt = { ch: dv.getUint16(b + 2, true), fs: dv.getUint32(b + 4, true), bits: dv.getUint16(b + 14, true) };
+      else if (id === 'data') data = { off: b, len: Math.min(sz, buf.byteLength - b) };
+      else if (id === 'guan') guano = new TextDecoder().decode(u8.subarray(b, Math.min(b + sz, buf.byteLength)));
+      o = b + sz + (sz & 1);
+    }
+    if (!fmt || !data) throw new Error('WAV is missing its fmt or data chunk');
+    if (fmt.bits !== 16) throw new Error('Only 16-bit PCM WAV is supported');
+    const n = Math.floor(data.len / 2 / fmt.ch), x = new Float32Array(n);
+    for (let i = 0; i < n; i++) x[i] = dv.getInt16(data.off + i * 2 * fmt.ch, true) / 32768;
+    const meta = {};
+    guano.split(/\r?\n/).forEach(l => { const k = l.indexOf(':'); if (k > 0) meta[l.slice(0, k).trim()] = l.slice(k + 1).trim(); });
+    const g = guano.match(/"gain":"([^"]*)"/);
+    meta._gain = g ? g[1] : null;
+    return { x, fs: fmt.fs, meta };
+  }
+
+  // RBJ biquads, run forward then backward (zero phase)
+  function biquad(type, f0, Q, fs) {
+    const w = 2 * Math.PI * f0 / fs, c = Math.cos(w), al = Math.sin(w) / (2 * Q);
+    let b;
+    if (type === 'hp') b = [(1 + c) / 2, -(1 + c), (1 + c) / 2];
+    else if (type === 'lp') b = [(1 - c) / 2, 1 - c, (1 - c) / 2];
+    else b = [al, 0, -al];
+    const a0 = 1 + al;
+    return [b[0] / a0, b[1] / a0, b[2] / a0, -2 * c / a0, (1 - al) / a0];
+  }
+  function runBq(y, k, rev) {
+    const [b0, b1, b2, a1, a2] = k, n = y.length;
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let j = 0; j < n; j++) {
+      const i = rev ? n - 1 - j : j, v = y[i];
+      const out = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+      x2 = x1; x1 = v; y2 = y1; y1 = out; y[i] = out;
+    }
+  }
+  function filtfilt(x, sections) {
+    const y = Float32Array.from(x);
+    let m = 0; for (let i = 0; i < y.length; i++) m += y[i]; m /= y.length;
+    for (let i = 0; i < y.length; i++) y[i] -= m;
+    sections.forEach(k => runBq(y, k, false));
+    sections.forEach(k => runBq(y, k, true));
+    return y;
+  }
+  const BW8 = [0.5098, 0.6013, 0.9000, 2.5629];
+  // Butterworth 8th order high-pass at lo and low-pass at hi (each skipped when not needed)
+  function bandSections(fs, lo, hi) {
+    const s = [];
+    if (lo > 0) BW8.forEach(q => s.push(biquad('hp', lo, q, fs)));
+    if (hi && hi < 0.95 * fs / 2) BW8.forEach(q => s.push(biquad('lp', hi, q, fs)));
+    return s;
+  }
+  const bandpass = (x, fs, lo, hi) => filtfilt(x, bandSections(fs, lo, hi));
+  const toneBand = (x, fs) => filtfilt(x, [biquad('bp', 40000, 10, fs)]);
+  const db = v => 20 * Math.log10(Math.max(v, 1e-12));
+
+  function frameRms(y, n) {
+    const m = Math.floor(y.length / n), r = new Float64Array(m);
+    for (let k = 0; k < m; k++) { let s = 0; for (let i = k * n; i < (k + 1) * n; i++) s += y[i] * y[i]; r[k] = Math.sqrt(s / n); }
+    return r;
+  }
+  const median = a => { const s = Array.from(a).sort((p, q) => p - q), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
+  function percentile(a, p) {
+    const s = Array.from(a).sort((u, v) => u - v), r = (s.length - 1) * p / 100, lo = Math.floor(r);
+    return lo + 1 < s.length ? s[lo] + (s[lo + 1] - s[lo]) * (r - lo) : s[lo];
+  }
+
+  function domFreq(y, fs) {
+    const N = 8192, half = N / 2, P = new Float64Array(half + 1), re = new Float64Array(N), im = new Float64Array(N);
+    const win = new Float64Array(N); for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
+    const segs = Math.floor(y.length / N), step = Math.max(1, Math.floor(segs / 120));
+    for (let s = 0; s < segs; s += step) {
+      for (let i = 0; i < N; i++) { re[i] = y[s * N + i] * win[i]; im[i] = 0; }
+      fft(re, im);
+      for (let i = 0; i <= half; i++) P[i] += re[i] * re[i] + im[i] * im[i];
+    }
+    let bi = 1; for (let i = 1; i <= half; i++) if (P[i] > P[bi]) bi = i;
+    return bi * fs / N;
+  }
+  function fft(re, im) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit;
+      if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
+      for (let i = 0; i < n; i += len) {
+        let cr = 1, ci = 0;
+        for (let k = 0; k < len / 2; k++) {
+          const a = i + k, b = a + len / 2, tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+          re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+          const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+        }
+      }
+    }
+  }
+
+  const chirpReference = cm => { const d = cm / 100; return CHIRP_SPL_AT_10CM - 20 * Math.log10(d / 0.1) - ABSORB * (d - 0.1); };
+
+  function calibrate(w, refSpl, mode) {
+    const { x, fs, meta } = w, fl = 0.02, n = Math.round(fl * fs);
+    const raw = filtfilt(x, []), tone = toneBand(x, fs);
+    const t = frameRms(tone, n), a = frameRms(raw, n), m = t.length;
+    const clipped = new Uint8Array(m);
+    for (let k = 0; k < m; k++) for (let i = k * n; i < (k + 1) * n; i++) if (Math.abs(x[i]) > 0.999) { clipped[k] = 1; break; }
+    const isTone = Array.from(t, (v, k) => (v / Math.max(a[k], 1e-12)) ** 2 > 0.9);
+    const runs = []; let s = -1;
+    for (let k = 0; k <= m; k++) { if (k < m && isTone[k]) { if (s < 0) s = k; } else if (s >= 0) { runs.push([s, k]); s = -1; } }
+    if (!runs.length) throw new Error('No 40 kHz calibrator tone found in this file');
+    let vals = [];
+    if (mode === 'cal') {
+      let [a0, a1] = runs.reduce((p, r) => (r[1] - r[0] > p[1] - p[0] ? r : p));
+      const trim = Math.round(0.25 / fl);
+      if (a1 - a0 > 4 * trim) { a0 += trim; a1 -= trim; }
+      for (let k = a0; k < a1; k++) if (!clipped[k]) vals.push(db(t[k]));
+    } else {
+      runs.forEach(([r0, r1]) => {
+        if (r1 - r0 < 3) return;
+        for (let k = r0; k < r1; k++) if (clipped[k]) return;
+        const lo = r1 - r0 > 3 ? r0 + 1 : r0, hi = r1 - r0 > 3 ? r1 - 1 : r1;
+        let e = 0; for (let k = lo; k < hi; k++) e += t[k] * t[k];
+        vals.push(db(Math.sqrt(e / (hi - lo))));
+      });
+    }
+    if (!vals.length) throw new Error('The calibrator tone is clipped. Record further away or at a lower gain.');
+    const tone_dbfs = median(vals);
+    return {
+      reference_spl_db: refSpl, tone_level_dbfs: +tone_dbfs.toFixed(2),
+      spread: [+Math.min(...vals).toFixed(2), +Math.max(...vals).toFixed(2)],
+      used: vals.length, mode, offset_db: +(refSpl - tone_dbfs).toFixed(2),
+      device_serial: meta.Serial || null, device_model: meta.Model || null, gain: meta._gain,
+      file: meta['Original Filename'] || null,
+    };
+  }
+
+  function measure(w, cal, lo = 8000, hi = 0) {
+    const { x, fs, meta } = w;
+    let clip = 0; for (let i = 0; i < x.length; i++) if (Math.abs(x[i]) > 0.999) clip++;
+    const nyq = fs / 2, hiE = hi && hi < 0.95 * nyq ? hi : nyq;
+    const y = bandpass(x, fs, lo, hiE), off = cal.offset_db;
+    let e = 0, pk = 0; for (let i = 0; i < y.length; i++) { e += y[i] * y[i]; const v = Math.abs(y[i]); if (v > pk) pk = v; }
+    const n125 = Math.round(0.125 * fs), st = Math.max(1, Math.floor(n125 / 8)), per = Math.round(n125 / st);
+    const blk = frameRms(y, st).map(v => v * v);
+    let best = 0;
+    for (let k = 0; k + per <= blk.length; k++) { let s2 = 0; for (let j = k; j < k + per; j++) s2 += blk[j]; best = Math.max(best, s2 / per); }
+    const f125 = Array.from(frameRms(y, n125), v => db(v) + off);
+    const clips = [];
+    for (let k = 0; k < f125.length; k++) for (let i = k * n125; i < (k + 1) * n125; i++) if (Math.abs(x[i]) > 0.999) { clips.push(k); break; }
+    const warn = [];
+    if (cal.gain != null && meta._gain !== cal.gain) warn.push(`Gain ${meta._gain} differs from calibration (${cal.gain})`);
+    if (cal.device_serial && meta.Serial && meta.Serial !== cal.device_serial) warn.push(`Detector ${meta.Serial} is not the calibrated one`);
+    if (clip) warn.push('Clipped: Lmax and Lpeak are lower bounds');
+    return {
+      file: meta['Original Filename'] || '', timestamp: meta.Timestamp || '', location: meta['Loc Position'] || '',
+      duration_s: +(x.length / fs).toFixed(2),
+      Leq: +(db(Math.sqrt(e / y.length)) + off).toFixed(1),
+      Lmax125: +(db(Math.sqrt(best)) + off).toFixed(1),
+      L90: +percentile(f125, 10).toFixed(1),
+      Lpeak: +(db(pk) + off).toFixed(1),
+      dom_kHz: +(domFreq(y, fs) / 1000).toFixed(1),
+      clipped_pct: +(100 * clip / x.length).toFixed(3),
+      offset_db: off, band: [lo, Math.round(hiE)], warnings: warn, trace: f125.map(v => +v.toFixed(1)), clips,
+    };
+  }
+
+  return { parseWav, calibrate, measure, chirpReference, biquad, median };
+})();
+
+const BUILTIN_CAL={"reference_spl_db":48,"tone_level_dbfs":-38.61,"spread":[-40.17,-37.62],"used":477,"mode":"cal","offset_db":86.61,"device_serial":"E2A03438","device_model":"Echo Meter Touch 2 Pro","gain":"0.00","file":"20261128_085857.wav","created":"2026-11-28"};
+const SEED=[];
+const STANDALONE = true;
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+  del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+};
+const fmt = v => (v == null || !isFinite(v)) ? '-' : (+v).toFixed(1);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const dB = e => 10 * Math.log10(Math.max(e, 1e-24));
+const probe = document.createElement('span'); probe.style.display = 'none'; document.body.appendChild(probe);
+const col = v => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; };
+
+let cal = store.get('emspl.cal', null) || BUILTIN_CAL;
+let liveCal = store.get('emspl.livecal', null);
+let log = store.get('emspl.log', null) || SEED;
+let band = store.get('emspl.band', [8, 128]);
+let shown = log.find(r => r.trace) || null;
+let lastWav = null;
+
+/* ---------- tabs ---------- */
+function setView(v) {
+  if (v !== 'live' && v !== 'recordings') v = STANDALONE ? 'live' : 'recordings';
+  $('v-live').classList.toggle('hide', v !== 'live');
+  $('v-recordings').classList.toggle('hide', v !== 'recordings');
+  $('t-live').setAttribute('aria-selected', v === 'live');
+  $('t-rec').setAttribute('aria-selected', v === 'recordings');
+  if (v === 'live') { drawStrip(); drawSpec(); } else drawTrace();
+}
+document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.v; setView(b.dataset.v); }));
+window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
+if (!STANDALONE) $('livenote').textContent = 'Inside Claude the browser blocks the microphone, so Live only works from the standalone copy of this page (echo_meter_spl.html) opened in Chrome from an https address. Recordings works here.';
+
+/* ---------- band ---------- */
+function bandFor(fs) { const nyq = fs / 2; const lo = band[0] * 1000; let hi = band[1] * 1000; if (hi >= 0.95 * nyq) hi = 0; return [lo, hi]; }
+function bandText(lo, hi) { return `${(lo / 1000).toFixed(lo % 1000 ? 1 : 0)} to ${(hi / 1000).toFixed(hi % 1000 ? 1 : 0)} kHz`; }
+function showBand() {
+  $('blo').value = band[0]; $('bhi').value = band[1];
+  const fs = live.rate || 256000, [lo, hi] = bandFor(fs);
+  $('bandnow').textContent = `Measuring ${bandText(lo, hi || fs / 2)}` + (live.rate ? ` (live capture ${live.rate / 1000} kHz)` : '');
+}
+let bandTimer = 0;
+function setBand(lo, hi, fromInput) {
+  lo = Math.max(0, +lo || 0); hi = Math.max(lo + 0.5, +hi || 128);
+  band = [Math.round(lo * 10) / 10, Math.round(hi * 10) / 10];
+  store.set('emspl.band', band);
+  if (!fromInput) { $('blo').value = band[0]; $('bhi').value = band[1]; }
+  showBand();
+  if (live.node) { const [l, h] = bandFor(live.rate); live.node.port.postMessage({ band: [l, h] }); resetSession(); $('lmsg').textContent = 'Band changed: session reset.'; }
+  clearTimeout(bandTimer);
+  bandTimer = setTimeout(() => { if (lastWav) remeasure(); }, 400);
+}
+$('blo').addEventListener('change', () => setBand($('blo').value, $('bhi').value, true));
+$('bhi').addEventListener('change', () => setBand($('blo').value, $('bhi').value, true));
+document.querySelectorAll('[data-b]').forEach(b => b.addEventListener('click', () => { const [l, h] = b.dataset.b.split(',').map(Number); setBand(l, h); }));
+
+/* ---------- calibration display ---------- */
+const sign = v => (v >= 0 ? '+' : '') + v.toFixed(1) + ' dB';
+function showCal() {
+  $('caloff').textContent = sign(cal.offset_db);
+  $('calinfo').textContent = `dB SPL = level in dBFS + offset. From ${cal.file || 'a calibrator recording'} (${cal.mode === 'chirp' ? 'CHIRP' : 'CAL'} mode, tone ${cal.tone_level_dbfs} dBFS = ${cal.reference_spl_db} dB SPL), detector ${cal.device_serial || 'unknown'}, gain ${cal.gain ?? 'unknown'}${cal.created ? ', ' + cal.created : ''}.`;
+  $('calline').textContent = `Calibrated for Echo Meter ${cal.device_serial || ''} at gain ${cal.gain ?? '?'}`;
+  if (liveCal) {
+    $('lcaloff').textContent = sign(liveCal.offset_db);
+    $('lcalinfo').textContent = liveCal.manual ? `Set by hand on ${liveCal.created}.` : `From a live ${liveCal.mode === 'chirp' ? 'CHIRP' : 'CAL'} reading on ${liveCal.created}: tone ${liveCal.tone_level_dbfs} dBFS = ${liveCal.reference_spl_db} dB SPL, ${liveCal.rate / 1000} kHz capture, ${liveCal.device || 'unknown microphone'}.`;
+  } else { $('lcaloff').textContent = 'Not set'; $('lcalinfo').textContent = 'The live path through the tablet may have a different gain from the Echo Meter app, so calibrate it separately. Until then live levels show in dBFS.'; }
+}
+function refHint() {
+  const mode = $('cmode').value, d = parseFloat($('cdist').value);
+  if (mode === 'chirp' && d > 0) { $('cref').value = SPL.chirpReference(d).toFixed(1); $('crefnote').textContent = 'CHIRP spec 104 dB SPL at 10 cm, less spreading and about 1.3 dB/m air absorption. Use 50 cm or more so it does not clip.'; }
+  else if (mode === 'cal') { if (d === 30) $('cref').value = 48; $('crefnote').textContent = 'CAL mode spec: 48 dB SPL at 30 cm (plus or minus 3 dB). Hold the detector at 30 cm, aimed at the calibrator, away from walls and tables.'; }
+}
+$('cmode').addEventListener('change', () => { $('cdist').value = $('cmode').value === 'chirp' ? 100 : 30; refHint(); });
+$('cdist').addEventListener('input', refHint);
+$('reset').addEventListener('click', () => { cal = BUILTIN_CAL; liveCal = null; store.del('emspl.cal'); store.del('emspl.livecal'); showCal(); $('calmsg').textContent = 'Recordings use the built-in 30 cm calibration; live offset cleared.'; });
+$('lmanset').addEventListener('click', () => {
+  const v = parseFloat($('lman').value);
+  if (!isFinite(v)) { $('calmsg').textContent = 'Enter an offset in dB first.'; return; }
+  liveCal = { offset_db: v, manual: true, created: new Date().toLocaleDateString('en-CA') }; store.set('emspl.livecal', liveCal); showCal();
+  $('calmsg').textContent = `Live offset set to ${sign(v)}.`;
+});
+const today = () => new Date().toLocaleDateString('en-CA');
+
+/* ---------- recordings ---------- */
+const when = r => r.timestamp ? r.timestamp.replace(/:\d\d([+-]\d{4})$/, '').replace(' ', ', ') : '';
+function showReading(r) {
+  shown = r;
+  $('rfile').textContent = r ? r.file : 'No recording yet';
+  $('rwhen').textContent = r ? [when(r), r.duration_s ? r.duration_s + ' s' : '', r.band ? bandText(r.band[0], r.band[1]) : ''].filter(Boolean).join(', ') : '';
+  $('rleq').textContent = r ? fmt(r.Leq) : '-';
+  $('rmax').textContent = r ? fmt(r.Lmax125) : '-';
+  $('rl90').textContent = r ? fmt(r.L90) : '-';
+  $('rpk').textContent = r ? fmt(r.Lpeak) : '-';
+  $('rdom').textContent = r && r.dom_kHz != null ? r.dom_kHz + ' kHz' : '-';
+  $('rwarn').textContent = r && r.warnings ? r.warnings.join('. ') : '';
+  $('ctitle').textContent = r && r.trace ? `Level through ${r.file}` : 'Level through the recording';
+  drawTrace(); renderLog();
+}
+const svg = $('svg');
+function drawTrace() {
+  const W = svg.clientWidth, H = svg.clientHeight;
+  if (!W || !H) return;
+  const tr = shown && shown.trace;
+  if (!tr || !tr.length) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">${shown ? 'Measure the file again to see its trace' : 'Open a recording to see its level over time'}</text>`; return; }
+  const m = { l: 40, r: 12, t: 14, b: 28 };
+  const lo = Math.floor((Math.min(...tr) - 3) / 10) * 10, hi = Math.ceil((Math.max(...tr, shown.Lmax125) + 3) / 10) * 10;
+  const X = i => m.l + (W - m.l - m.r) * i / Math.max(1, tr.length - 1);
+  const Y = v => m.t + (H - m.t - m.b) * (1 - (v - lo) / (hi - lo));
+  const dt = 0.125, dur = tr.length * dt, parts = [];
+  for (let v = lo; v <= hi; v += 10) parts.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--rule)"/><text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`);
+  const step = W < 520 ? 10 : 5;
+  for (let s = 0; s <= dur; s += step) parts.push(`<text x="${X(s / dt)}" y="${H - 8}" text-anchor="middle">${s} s</text>`);
+  const pts = tr.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`);
+  parts.push(`<path d="M${X(0)},${Y(lo)} L${pts.join(' L')} L${X(tr.length - 1)},${Y(lo)} Z" fill="color-mix(in srgb,var(--cob) 18%,transparent)"/>`,
+    `<polyline points="${pts.join(' ')}" fill="none" stroke="var(--cob)" stroke-width="2" stroke-linejoin="round"/>`,
+    `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(shown.Leq)}" y2="${Y(shown.Leq)}" stroke="var(--ink)" stroke-dasharray="5 4"/>`,
+    `<text x="${W - m.r - 4}" y="${Y(shown.Leq) - 6}" text-anchor="end" style="fill:var(--ink)">Leq ${fmt(shown.Leq)}</text>`);
+  (shown.clips || []).forEach(i => parts.push(`<rect x="${X(i) - 1.5}" y="${Y(hi)}" width="3" height="6" fill="var(--warn)"/>`));
+  svg.innerHTML = parts.join('');
+}
+const roT = new ResizeObserver(drawTrace); roT.observe(svg);
+
+const readFile = f => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsArrayBuffer(f); });
+const tick = () => new Promise(r => setTimeout(r, 30));
+function addLog(r) { log = [r, ...log.filter(o => o.file !== r.file || o.live)].slice(0, 300); store.set('emspl.log', log); }
+function remeasure() {
+  const [lo, hi] = bandFor(lastWav.fs);
+  const r = SPL.measure(lastWav, cal, lo, hi); if (!r.file) r.file = lastWav.name;
+  addLog(r); showReading(r); $('status').textContent = `Re-measured ${r.file} in the new band.`;
+}
+$('wavin').addEventListener('change', async e => {
+  const files = Array.from(e.target.files || []);
+  if (!files.length) return;
+  $('sample').textContent = '';
+  for (const [k, f] of files.entries()) {
+    $('status').textContent = `Measuring ${f.name} (${k + 1} of ${files.length})...`;
+    await tick();
+    try {
+      const w = SPL.parseWav(await readFile(f)); w.name = f.name;
+      const [lo, hi] = bandFor(w.fs);
+      const r = SPL.measure(w, cal, lo, hi); if (!r.file) r.file = f.name;
+      lastWav = w; addLog(r); showReading(r);
+    } catch (err) { $('status').textContent = `${f.name}: ${err.message}`; e.target.value = ''; return; }
+  }
+  $('status').textContent = files.length > 1 ? `Measured ${files.length} recordings.` : 'Done.';
+  e.target.value = '';
+});
+$('calin').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  const ref = parseFloat($('cref').value);
+  if (!(ref > 0)) { $('calmsg').textContent = 'Enter the level at the microphone first.'; return; }
+  $('calmsg').textContent = `Reading ${f.name}...`; await tick();
+  try {
+    const c = SPL.calibrate(SPL.parseWav(await readFile(f)), ref, $('cmode').value);
+    c.file = c.file || f.name; c.created = today();
+    const ch = c.offset_db - cal.offset_db; cal = c; store.set('emspl.cal', cal); showCal();
+    $('calmsg').textContent = `Recordings offset now ${c.offset_db.toFixed(2)} dB (${ch >= 0 ? '+' : ''}${ch.toFixed(2)} dB). Tone spread ${c.spread[0]} to ${c.spread[1]} dBFS. Measure recordings again to use it.`;
+  } catch (err) { $('calmsg').textContent = err.message; }
+  e.target.value = '';
+});
+
+/* ---------- log ---------- */
+function renderLog() {
+  const tb = $('log');
+  if (!log.length) { tb.innerHTML = '<tr><td colspan="7" class="empty">No measurements yet.</td></tr>'; return; }
+  tb.innerHTML = log.map((r, i) => {
+    const c = r.clipped_pct > 0, b = r.band ? `${+(r.band[0] / 1000).toFixed(1)}-${+(r.band[1] / 1000).toFixed(1)}` : '';
+    return `<tr ${r.live ? '' : `data-i="${i}"`} class="${r === shown ? 'sel' : ''}"><td class="fl">${esc(r.file)}</td><td class="hide-s">${b}</td><td>${fmt(r.Leq)}${r.unit === 'dBFS' ? ' FS' : ''}</td><td class="${c ? 'w' : ''}">${fmt(r.Lmax125)}${c ? '+' : ''}</td><td class="hide-s">${fmt(r.L90)}</td><td class="${c ? 'w' : ''}">${fmt(r.Lpeak)}${c ? '+' : ''}</td><td class="hide-s">${r.dom_kHz ?? ''}</td></tr>`;
+  }).join('');
+}
+$('log').addEventListener('click', e => { const tr = e.target.closest('tr[data-i]'); if (tr) { setView('recordings'); location.hash = 'recordings'; showReading(log[+tr.dataset.i]); } });
+$('copy').addEventListener('click', async () => {
+  const cols = ['file', 'timestamp', 'location', 'duration_s', 'band_lo_Hz', 'band_hi_Hz', 'unit', 'Leq', 'Lmax125', 'L90', 'Lpeak', 'dom_kHz', 'clipped_pct', 'offset_db'];
+  const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v;
+  const rows = log.map(r => ({ ...r, band_lo_Hz: r.band ? r.band[0] : '', band_hi_Hz: r.band ? r.band[1] : '', unit: r.unit || 'dB SPL' }));
+  const csv = [cols.join(','), ...rows.map(r => cols.map(c => q(r[c] ?? '')).join(','))].join('\n');
+  try { await navigator.clipboard.writeText(csv); $('logmsg').textContent = `Copied ${log.length} rows. Paste into a spreadsheet or note.`; }
+  catch (e) { $('logmsg').textContent = 'Copy was blocked by the browser.'; }
+});
+let armed = false;
+$('clear').addEventListener('click', () => {
+  if (!armed) { armed = true; $('clear').textContent = 'Tap again to clear'; setTimeout(() => { armed = false; $('clear').textContent = 'Clear log'; }, 3000); return; }
+  armed = false; $('clear').textContent = 'Clear log';
+  log = []; store.set('emspl.log', log); showReading(null); $('sample').textContent = ''; $('logmsg').textContent = 'Log cleared.';
+});
+
+/* ---------- live ---------- */
+const WORKLET = `
+function bq(type,f0,Q,fs){const w=2*Math.PI*f0/fs,c=Math.cos(w),al=Math.sin(w)/(2*Q);let b;
+ if(type==='hp')b=[(1+c)/2,-(1+c),(1+c)/2];else if(type==='lp')b=[(1-c)/2,1-c,(1-c)/2];else b=[al,0,-al];
+ const a0=1+al;return{k:[b[0]/a0,b[1]/a0,b[2]/a0,-2*c/a0,(1-al)/a0],s:[0,0,0,0]};}
+function run(f,v){const k=f.k,s=f.s,o=k[0]*v+k[1]*s[0]+k[2]*s[1]-k[3]*s[2]-k[4]*s[3];s[1]=s[0];s[0]=v;s[3]=s[2];s[2]=o;return o;}
+const BW8=[0.5098,0.6013,0.9,2.5629];
+class Meter extends AudioWorkletProcessor{
+ constructor(o){super();const sr=sampleRate;this.n=Math.round(0.02*sr);this.reset();this.dc=0;this.dca=Math.exp(-2*Math.PI*10/sr);
+  this.setBand(o.processorOptions.band);this.tone=sr>90000?bq('bp',40000,10,sr):null;
+  this.port.onmessage=e=>{if(e.data.band)this.setBand(e.data.band);};}
+ reset(){this.k=0;this.eb=0;this.ea=0;this.et=0;this.pk=0;this.cl=0;}
+ setBand(b){const sr=sampleRate,s=[];if(b[0]>0)BW8.forEach(q=>s.push(bq('hp',b[0],q,sr)));if(b[1]>0)BW8.forEach(q=>s.push(bq('lp',b[1],q,sr)));this.secs=s;}
+ process(inp){const ch=inp[0]&&inp[0][0];if(!ch)return true;const secs=this.secs,t=this.tone;
+  for(let i=0;i<ch.length;i++){const v=ch[i];if(v>0.999||v<-0.999)this.cl=1;this.dc=this.dca*this.dc+(1-this.dca)*v;const r=v-this.dc;this.ea+=r*r;
+   let y=r;for(let j=0;j<secs.length;j++)y=run(secs[j],y);this.eb+=y*y;const a=y<0?-y:y;if(a>this.pk)this.pk=a;
+   if(t){const z=run(t,r);this.et+=z*z;}
+   if(++this.k===this.n){const n=this.n;this.port.postMessage({eb:this.eb/n,ea:this.ea/n,et:this.et/n,pk:this.pk,cl:this.cl});this.reset();}}
+  return true;}}
+registerProcessor('meter',Meter);`;
+
+const live = { ctx: null, stream: null, node: null, an: null, rate: 0, label: '', running: false, wake: null };
+const S = { n: 0, sumE: 0, fast: 0, lmax: 0, pk: 0, clips: 0, hist: [], strip: [], calib: null };
+const AF = Math.exp(-0.02 / 0.125);
+function resetSession() { Object.assign(S, { n: 0, sumE: 0, fast: 0, lmax: 0, pk: 0, clips: 0, hist: [] }); }
+const off = () => liveCal ? liveCal.offset_db : 0;
+const unit = () => liveCal ? 'dB SPL' : 'dBFS';
+
+function onFrame(f) {
+  if (S.calib) S.calib.push(f);
+  if (f.ea < 1e-20) return;                 // digital silence while the stream starts
+  S.n++; S.sumE += f.eb; S.fast = S.n === 1 ? f.eb : AF * S.fast + (1 - AF) * f.eb;
+  if (S.n > 6) S.lmax = Math.max(S.lmax, S.fast);
+  S.pk = Math.max(S.pk, f.pk); S.clips += f.cl;
+  if (S.n % 5 === 0) S.hist.push(S.fast);
+  S.strip.push(S.fast); if (S.strip.length > 1500) S.strip.splice(0, S.strip.length - 1500);
+}
+function l90() { if (S.hist.length < 4) return NaN; const s = S.hist.slice().sort((a, b) => a - b); return dB(s[Math.floor(s.length * 0.1)]); }
+function stats() {
+  const o = off();
+  return { fast: S.n ? dB(S.fast) + o : NaN, leq: S.n ? dB(S.sumE / S.n) + o : NaN, lmax: S.lmax ? dB(S.lmax) + o : NaN, l90: l90() + o, pk: S.pk ? 20 * Math.log10(S.pk) + o : NaN, dur: S.n * 0.02 };
+}
+function updateLive() {
+  if (!live.running) return;
+  const s = stats();
+  $('lfast').textContent = fmt(s.fast); $('lunit').textContent = unit();
+  $('lleq').textContent = fmt(s.leq); $('lmax').textContent = fmt(s.lmax); $('ll90').textContent = fmt(s.l90); $('lpk').textContent = fmt(s.pk);
+  const w = [];
+  if (S.clips) w.push(`Clipping in ${S.clips} frame${S.clips > 1 ? 's' : ''}: Lmax and Lpeak are lower bounds`);
+  if (!liveCal) w.push('Live not calibrated: levels are dBFS');
+  $('lwarn').textContent = w.join('. ');
+  drawStrip(); drawSpec();
+}
+let liveTimer = 0;
+
+async function listDevices(sel, inUse) {
+  try {
+    const ds = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+    $('ldev').innerHTML = ds.map(d => `<option value="${esc(d.deviceId)}">${esc(d.label || 'Microphone')}</option>`).join('') || '<option value="">Default</option>';
+    const pick = sel || (ds.find(d => /echo|wildlife|usb/i.test(d.label)) || {}).deviceId || inUse;
+    if (pick) $('ldev').value = pick;
+    return pick;
+  } catch (e) { return null; }
+}
+async function startLive(devId) {
+  $('lmsg').textContent = '';
+  if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    $('lmsg').textContent = 'This browser will not give the page a microphone here. Open the page from an https address in Chrome.'; return;
+  }
+  try {
+    const cons = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1, sampleRate: { ideal: 384000 } };
+    if (devId) cons.deviceId = { exact: devId };
+    live.stream = await navigator.mediaDevices.getUserMedia({ audio: cons });
+  } catch (e) { $('lmsg').textContent = `Microphone refused: ${e.name === 'NotAllowedError' ? 'permission was denied or blocked here' : e.message}.`; return; }
+  const tr = live.stream.getAudioTracks()[0], st = tr.getSettings ? tr.getSettings() : {};
+  const want = await listDevices(devId, st.deviceId);
+  if (!devId && want && st.deviceId && want !== st.deviceId) { stopLive(); return startLive(want); }
+  try { live.ctx = new AudioContext(st.sampleRate ? { sampleRate: st.sampleRate } : {}); } catch (e) { live.ctx = new AudioContext(); }
+  live.rate = live.ctx.sampleRate; live.label = tr.label || 'microphone';
+  let loaded = false;
+  for (const url of [URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' })), 'data:application/javascript;charset=utf-8,' + encodeURIComponent(WORKLET)]) {
+    try { await live.ctx.audioWorklet.addModule(url); loaded = true; break; } catch (e) {}
+  }
+  if (!loaded) { $('lmsg').textContent = 'This browser could not start the audio meter. Open the page from an https address in Chrome.'; stopLive(); return; }
+  const src = live.ctx.createMediaStreamSource(live.stream);
+  live.node = new AudioWorkletNode(live.ctx, 'meter', { processorOptions: { band: bandFor(live.rate) } });
+  live.node.port.onmessage = e => onFrame(e.data);
+  live.an = live.ctx.createAnalyser(); live.an.fftSize = 8192; live.an.smoothingTimeConstant = 0.5;
+  src.connect(live.node); src.connect(live.an);
+  const mute = live.ctx.createGain(); mute.gain.value = 0; live.node.connect(mute).connect(live.ctx.destination);
+  if (live.ctx.state === 'suspended') await live.ctx.resume();
+  live.running = true; resetSession(); S.strip = [];
+  try { live.wake = await navigator.wakeLock?.request('screen'); } catch (e) {}
+  const capRate = st.sampleRate || live.rate;
+  $('lstate').innerHTML = '<span class="dot"></span>Listening'; $('liveread').classList.add('on');
+  $('lcap').textContent = `${live.label}, ${capRate / 1000} kHz` + (capRate < 90000 ? `. Down-sampled: only sound below about ${Math.floor(capRate * 0.46 / 1000)} kHz is captured.` : '');
+  $('lstart').textContent = 'Stop'; ['lreset', 'lsave'].forEach(i => $(i).disabled = false);
+  $('lcalgo').disabled = live.rate < 90000;
+  $('lmsg').textContent = live.rate < 90000 ? 'Live calibration needs 96 kHz or more to hear the 40 kHz calibrator. Use a hand-set offset instead, or calibrate with recordings.' : '';
+  showBand();
+  if (!/echo|wildlife|usb/i.test(live.label)) $('lmsg').textContent += ' The microphone in use does not look like the Echo Meter; pick it under Microphone.';
+  clearInterval(liveTimer); liveTimer = setInterval(updateLive, 125);
+}
+function stopLive() {
+  live.running = false; clearInterval(liveTimer);
+  try { live.stream && live.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
+  try { live.ctx && live.ctx.close(); } catch (e) {}
+  try { live.wake && live.wake.release(); } catch (e) {}
+  Object.assign(live, { ctx: null, stream: null, node: null, an: null, wake: null });
+  $('lstate').innerHTML = '<span class="dot"></span>Stopped'; $('liveread').classList.remove('on');
+  $('lstart').textContent = 'Start'; ['lreset', 'lsave', 'lcalgo'].forEach(i => $(i).disabled = true);
+}
+$('lstart').addEventListener('click', () => live.running ? stopLive() : startLive($('ldev').value));
+$('ldev').addEventListener('change', () => { if (live.running) { stopLive(); startLive($('ldev').value); } });
+$('lreset').addEventListener('click', () => { resetSession(); $('lmsg').textContent = 'Session reset.'; });
+$('lsave').addEventListener('click', () => {
+  const s = stats(), t = new Date(), [lo, hi] = bandFor(live.rate), note = $('lnote').value.trim();
+  const r = { live: true, file: `Live ${t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${note ? ' ' + note : ''}`, timestamp: t.toISOString(), duration_s: +s.dur.toFixed(1),
+    Leq: +s.leq.toFixed(1), Lmax125: +s.lmax.toFixed(1), L90: +s.l90.toFixed(1), Lpeak: +s.pk.toFixed(1), clipped_pct: S.clips ? 1 : 0, unit: unit(), offset_db: off(), band: [lo, Math.round(hi || live.rate / 2)] };
+  log = [r, ...log].slice(0, 300); store.set('emspl.log', log); renderLog();
+  $('lmsg').textContent = `Saved: Leq ${fmt(r.Leq)} ${r.unit} over ${r.duration_s} s.`;
+});
+$('lcalgo').addEventListener('click', () => {
+  const ref = parseFloat($('cref').value), mode = $('cmode').value;
+  if (!(ref > 0)) { $('calmsg').textContent = 'Enter the level at the microphone first.'; return; }
+  $('lcalgo').disabled = true; $('calmsg').textContent = 'Hold steady... listening for 6 s.';
+  setTimeout(() => { S.calib = []; }, 500);
+  setTimeout(() => {
+    const fr = S.calib || []; S.calib = null; $('lcalgo').disabled = !live.running;
+    try {
+      const isT = fr.map(f => f.et / Math.max(f.ea, 1e-24) > 0.9);
+      let vals = [];
+      if (mode === 'cal') fr.forEach((f, i) => { if (isT[i] && !f.cl) vals.push(dB(f.et)); });
+      else {
+        let s = -1;
+        for (let k = 0; k <= fr.length; k++) {
+          if (k < fr.length && isT[k]) { if (s < 0) s = k; continue; }
+          if (s >= 0 && k - s >= 3 && !fr.slice(s, k).some(f => f.cl)) { const seg = k - s > 3 ? fr.slice(s + 1, k - 1) : fr.slice(s, k); vals.push(dB(seg.reduce((a, f) => a + f.et, 0) / seg.length)); }
+          s = -1;
+        }
+      }
+      if (vals.length < (mode === 'cal' ? 50 : 3)) throw new Error(fr.some(f => f.cl) ? 'The calibrator tone is clipping. Move further away.' : 'No steady 40 kHz calibrator tone heard. Check the calibrator is on and aimed at the microphone.');
+      const tone = SPL.median(vals), prev = liveCal ? liveCal.offset_db : null;
+      liveCal = { offset_db: +(ref - tone).toFixed(2), tone_level_dbfs: +tone.toFixed(2), reference_spl_db: ref, mode, rate: live.rate, device: live.label, created: today() };
+      store.set('emspl.livecal', liveCal); showCal(); resetSession();
+      $('calmsg').textContent = `Live offset ${liveCal.offset_db.toFixed(2)} dB from ${vals.length} ${mode === 'cal' ? 'frames' : 'bursts'} (spread ${Math.min(...vals).toFixed(1)} to ${Math.max(...vals).toFixed(1)} dBFS)` + (prev != null ? `, ${(liveCal.offset_db - prev >= 0 ? '+' : '')}${(liveCal.offset_db - prev).toFixed(2)} dB on the previous one.` : '.');
+    } catch (e) { $('calmsg').textContent = e.message; }
+  }, 6500);
+});
+
+/* ---------- live charts ---------- */
+function fitCanvas(c) { const r = devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight; if (c.width !== Math.round(W * r)) { c.width = Math.round(W * r); c.height = Math.round(H * r); } const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, W, H); return [g, W, H]; }
+function axisText(g, t, x, y, al) { g.textAlign = al || 'left'; g.fillText(t, x, y); }
+function drawStrip() {
+  const c = $('cstrip'); if (!c.clientWidth) return;
+  const [g, W, H] = fitCanvas(c), m = { l: 40, r: 10, t: 10, b: 24 };
+  g.font = '13px Inter, sans-serif'; g.fillStyle = col('--mute');
+  const o = off(), v = S.strip.map(e => dB(e) + o);
+  if (!v.length) { axisText(g, live.running ? 'Listening...' : 'Tap Start to see the live level', W / 2, H / 2, 'center'); return; }
+  const vmax = Math.max(...v), hi = Math.ceil((vmax + 3) / 10) * 10, lo = Math.floor((Math.max(Math.min(...v), vmax - 60) - 3) / 10) * 10, gs = hi - lo > 40 ? 20 : 10;
+  const Y = d => m.t + (H - m.t - m.b) * (1 - (Math.max(d, lo) - lo) / (hi - lo)), X = i => W - m.r - (W - m.l - m.r) * (1500 - 1 - i) / 1499;
+  g.strokeStyle = col('--rule'); g.lineWidth = 1;
+  for (let d = hi; d >= lo; d -= gs) { g.beginPath(); g.moveTo(m.l, Y(d)); g.lineTo(W - m.r, Y(d)); g.stroke(); axisText(g, d, m.l - 6, Y(d) + 4, 'right'); }
+  [30, 20, 10, 0].forEach(s => axisText(g, s ? `-${s} s` : 'now', X(Math.max(0, 1499 - s * 50)), H - 6, s === 30 ? 'left' : s ? 'center' : 'right'));
+  const st = 1500 - v.length;
+  g.strokeStyle = col('--cob'); g.lineWidth = 2; g.beginPath();
+  v.forEach((d, i) => i ? g.lineTo(X(st + i), Y(d)) : g.moveTo(X(st + i), Y(d))); g.stroke();
+  if (S.n) { const L = dB(S.sumE / S.n) + o; g.setLineDash([5, 4]); g.strokeStyle = col('--ink'); g.lineWidth = 1; g.beginPath(); g.moveTo(m.l, Y(L)); g.lineTo(W - m.r, Y(L)); g.stroke(); g.setLineDash([]); }
+}
+let drag = null;
+function specGeom(W, H) { const nyq = (live.rate || 256000) / 2, m = { l: 40, r: 10, t: 10, b: 24 }; return { nyq, m, X: f => m.l + (W - m.l - m.r) * f / nyq, F: x => (x - m.l) / (W - m.l - m.r) * nyq }; }
+function drawSpec() {
+  const c = $('cspec'); if (!c.clientWidth) return;
+  const [g, W, H] = fitCanvas(c), { nyq, m, X } = specGeom(W, H);
+  const [blo, bhi] = drag ? [Math.min(drag.a, drag.b), Math.max(drag.a, drag.b)] : (() => { const [a, b] = bandFor(nyq * 2); return [a, b || nyq]; })();
+  g.fillStyle = col('--band'); g.fillRect(X(blo), m.t, Math.max(1, X(Math.min(bhi, nyq)) - X(blo)), H - m.t - m.b);
+  g.font = '13px Inter, sans-serif'; g.fillStyle = col('--mute');
+  const top = 0, bot = -140, Y = d => m.t + (H - m.t - m.b) * (top - d) / (top - bot);
+  g.strokeStyle = col('--rule'); g.lineWidth = 1;
+  for (let d = top; d >= bot; d -= (H > 240 ? 20 : 40)) { g.beginPath(); g.moveTo(m.l, Y(d)); g.lineTo(W - m.r, Y(d)); g.stroke(); axisText(g, d, m.l - 6, Y(d) + 4, 'right'); }
+  const stepK = nyq > 60000 ? (W < 520 ? 40 : 20) : (W < 520 ? 10 : 5);
+  for (let k = 0; k * 1000 <= nyq; k += stepK) axisText(g, `${k}${k === 0 ? '' : 'k'}`, X(k * 1000), H - 6, 'center');
+  if (!live.an) { axisText(g, 'Tap Start to see the spectrum', W / 2, H / 2, 'center'); return; }
+  const n = live.an.frequencyBinCount, d = new Float32Array(n); live.an.getFloatFrequencyData(d);
+  g.strokeStyle = col('--cob'); g.lineWidth = 1.5; g.beginPath();
+  const px = Math.max(1, Math.floor(W - m.l - m.r));
+  for (let p = 0; p < px; p++) { const i0 = Math.floor(p * n / px), i1 = Math.max(i0 + 1, Math.floor((p + 1) * n / px)); let mx = -200; for (let i = i0; i < i1; i++) if (d[i] > mx) mx = d[i]; const y = Y(Math.max(bot, Math.min(top, mx))); p ? g.lineTo(m.l + p, y) : g.moveTo(m.l, y); }
+  g.stroke();
+}
+const cs = $('cspec');
+cs.addEventListener('pointerdown', e => { const r = cs.getBoundingClientRect(), { F } = specGeom(r.width, r.height); drag = { a: F(e.clientX - r.left), b: F(e.clientX - r.left) }; cs.setPointerCapture(e.pointerId); drawSpec(); });
+cs.addEventListener('pointermove', e => { if (!drag) return; const r = cs.getBoundingClientRect(), { F } = specGeom(r.width, r.height); drag.b = F(e.clientX - r.left); drawSpec(); });
+cs.addEventListener('pointerup', () => { if (!drag) return; const a = Math.max(0, Math.min(drag.a, drag.b)), b = Math.max(drag.a, drag.b); drag = null; if (b - a > 1000) setBand(Math.round(a / 500) / 2, Math.round(b / 500) / 2); else drawSpec(); });
+const roL = new ResizeObserver(() => { drawStrip(); drawSpec(); }); roL.observe($('cstrip')); roL.observe(cs);
+
+/* ---------- boot ---------- */
+showCal(); showBand(); showReading(shown);
+setView(location.hash.slice(1));
+}
+</script>
+</body>
+</html>
