@@ -97,6 +97,11 @@ li{margin:4px 0}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .bandnow{font:600 20px "Space Grotesk",sans-serif;margin:4px 0 0}
 .hide{display:none!important}
+.btn.rec{background:var(--warn);border-color:var(--warn);color:#fff}
+.btn.rec.ghost{background:transparent;color:var(--warn)}
+.recst{font-weight:600;color:var(--warn);margin:10px 0 0;min-height:0;font-variant-numeric:tabular-nums}
+.recst:empty{display:none}
+.recbox{border:1px solid var(--rule);background:var(--panel);border-radius:6px;padding:14px;margin-top:14px}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--mute);margin-right:6px}
 .on .dot{background:#18a957}
 @media(max-width:860px){.main,.cols{grid-template-columns:minmax(0,1fr)}}
@@ -134,6 +139,7 @@ li{margin:4px 0}
       <p class="warn" id="lwarn"></p>
       <div class="acts">
         <button class="btn" id="lstart" type="button">Start</button>
+        <button class="btn rec" id="lrec" type="button" disabled>Record</button>
         <button class="btn ghost" id="lreset" type="button" disabled>Reset</button>
         <button class="btn ghost" id="lsave" type="button" disabled>Save reading</button>
       </div>
@@ -141,6 +147,16 @@ li{margin:4px 0}
       <select id="ldev"><option value="">Default (allow access first)</option></select>
       <label for="lnote">Note for saved readings</label>
       <input id="lnote" type="text" placeholder="Site, distance or device" maxlength="60">
+      <p class="recst" id="lrecst" role="status"></p>
+      <div class="recbox hide" id="lrecbox">
+        <div class="file" id="lrecname"></div>
+        <p class="calinfo" id="lrecsum"></p>
+        <div class="acts" style="margin-top:10px">
+          <button class="btn small" id="lrecwav" type="button">Download recording (.wav)</button>
+          <button class="btn ghost small" id="lreccsv" type="button">Download levels (.csv)</button>
+          <button class="btn ghost small" id="lrecshow" type="button">Show in Recordings</button>
+        </div>
+      </div>
       <p class="status" id="lmsg" role="status"></p>
     </div>
     <div class="panel charts">
@@ -163,7 +179,7 @@ li{margin:4px 0}
   <div class="panel zone">
     <div class="file" id="rfile">-</div>
     <div class="when" id="rwhen"></div>
-    <div class="big"><span class="fig-n" id="rleq">-</span><span class="unit">dB SPL</span></div>
+    <div class="big"><span class="fig-n" id="rleq">-</span><span class="unit" id="runit">dB SPL</span></div>
     <p class="cap" id="rcapt">Leq, the energy-average level over the whole recording, unweighted, in the filter band</p>
     <div class="grid4">
       <div><b id="rmax">-</b><span>Lmax 125 ms</span></div>
@@ -260,6 +276,7 @@ li{margin:4px 0}
       <li>Open this page in Chrome from an https address (not inside the Claude app), tap <b>Start</b> and allow the microphone.</li>
       <li>Pick the Echo Meter under <b>Microphone</b>. Check the line under "Listening": it names the microphone actually in use and its sample rate.</li>
       <li>At 96 kHz or more you get the full band and can calibrate live with the calibrator. At 48 kHz the tablet is down-sampling: only sound below about 22 kHz gets through, and the 40 kHz calibrator cannot be heard.</li>
+      <li>To keep the sound itself, tap <b>Record</b> (up to 2 minutes). The levels keep running while it records. When you stop, the recording is measured and you can download the .wav, with the levels and live calibration stored inside it, and a .csv of its level over time. Download it before closing the page.</li>
     </ol>
   </div>
   <div class="panel sec">
@@ -546,6 +563,7 @@ function showReading(r) {
   $('rfile').textContent = r ? r.file : 'No recording yet';
   $('rwhen').textContent = r ? [when(r), r.duration_s ? r.duration_s + ' s' : '', r.band ? bandText(r.band[0], r.band[1]) : ''].filter(Boolean).join(', ') : '';
   $('rleq').textContent = r ? fmt(r.Leq) : '-';
+  $('runit').textContent = (r && r.unit) || 'dB SPL';
   $('rmax').textContent = r ? fmt(r.Lmax125) : '-';
   $('rl90').textContent = r ? fmt(r.L90) : '-';
   $('rpk').textContent = r ? fmt(r.Lpeak) : '-';
@@ -580,10 +598,25 @@ const roT = new ResizeObserver(drawTrace); roT.observe(svg);
 
 const readFile = f => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsArrayBuffer(f); });
 const tick = () => new Promise(r => setTimeout(r, 30));
+// Recordings made by this page carry their own live-path calibration in the file
+function calFor(w) {
+  const s = w.meta && w.meta['SPL|Offset dB'];
+  if (s === undefined) return cal;
+  const v = parseFloat(s);
+  return isFinite(v) ? { offset_db: v, embedded: true } : { offset_db: 0, embedded: true, dbfs: true };
+}
+function measureWav(w) {
+  const [lo, hi] = bandFor(w.fs), c = calFor(w);
+  const r = SPL.measure(w, c, lo, hi);
+  if (!r.file) r.file = w.name;
+  r.unit = c.dbfs ? 'dBFS' : 'dB SPL';
+  if (c.embedded) r.warnings.unshift(c.dbfs ? 'Recorded before a live calibration: levels are dBFS' : `Uses the live calibration stored in the file (${sign(c.offset_db)})`);
+  if (w.meta && w.meta['SPL|Lmax Fast']) r.LmaxFast = parseFloat(w.meta['SPL|Lmax Fast']);
+  return r;
+}
 function addLog(r) { log = [r, ...log.filter(o => o.file !== r.file || o.live)].slice(0, 300); store.set('emspl.log', log); }
 function remeasure() {
-  const [lo, hi] = bandFor(lastWav.fs);
-  const r = SPL.measure(lastWav, cal, lo, hi); if (!r.file) r.file = lastWav.name;
+  const r = measureWav(lastWav);
   addLog(r); showReading(r); $('status').textContent = `Re-measured ${r.file} in the new band.`;
 }
 $('wavin').addEventListener('change', async e => {
@@ -595,8 +628,7 @@ $('wavin').addEventListener('change', async e => {
     await tick();
     try {
       const w = SPL.parseWav(await readFile(f)); w.name = f.name;
-      const [lo, hi] = bandFor(w.fs);
-      const r = SPL.measure(w, cal, lo, hi); if (!r.file) r.file = f.name;
+      const r = measureWav(w);
       lastWav = w; addLog(r); showReading(r);
     } catch (err) { $('status').textContent = `${f.name}: ${err.message}`; e.target.value = ''; return; }
   }
@@ -653,11 +685,15 @@ const BW8=[0.5098,0.6013,0.9,2.5629];
 class Meter extends AudioWorkletProcessor{
  constructor(o){super();const sr=sampleRate;this.n=Math.round(0.02*sr);this.reset();this.dc=0;this.dca=Math.exp(-2*Math.PI*10/sr);
   this.setBand(o.processorOptions.band);this.tone=sr>90000?bq('bp',40000,10,sr):null;
-  this.port.onmessage=e=>{if(e.data.band)this.setBand(e.data.band);};}
+  this.rec=false;
+  this.port.onmessage=e=>{const d=e.data;if(d.band)this.setBand(d.band);
+   if('rec' in d){if(d.rec){this.reset();this.cs=Math.round(0.1*sampleRate);this.buf=new Float32Array(this.cs);this.bi=0;this.rec=true;}
+    else if(this.rec){this.rec=false;const b=this.buf.slice(0,this.bi);this.buf=null;this.port.postMessage({pcm:b,end:true},[b.buffer]);}}};}
  reset(){this.k=0;this.eb=0;this.ea=0;this.et=0;this.pk=0;this.cl=0;}
  setBand(b){const sr=sampleRate,s=[];if(b[0]>0)BW8.forEach(q=>s.push(bq('hp',b[0],q,sr)));if(b[1]>0)BW8.forEach(q=>s.push(bq('lp',b[1],q,sr)));this.secs=s;}
  process(inp){const ch=inp[0]&&inp[0][0];if(!ch)return true;const secs=this.secs,t=this.tone;
-  for(let i=0;i<ch.length;i++){const v=ch[i];if(v>0.999||v<-0.999)this.cl=1;this.dc=this.dca*this.dc+(1-this.dca)*v;const r=v-this.dc;this.ea+=r*r;
+  for(let i=0;i<ch.length;i++){const v=ch[i];if(v>0.999||v<-0.999)this.cl=1;
+   if(this.rec){this.buf[this.bi++]=v;if(this.bi===this.cs){const b=this.buf;this.buf=new Float32Array(this.cs);this.bi=0;this.port.postMessage({pcm:b},[b.buffer]);}}this.dc=this.dca*this.dc+(1-this.dca)*v;const r=v-this.dc;this.ea+=r*r;
    let y=r;for(let j=0;j<secs.length;j++)y=run(secs[j],y);this.eb+=y*y;const a=y<0?-y:y;if(a>this.pk)this.pk=a;
    if(t){const z=run(t,r);this.et+=z*z;}
    if(++this.k===this.n){const n=this.n;this.port.postMessage({eb:this.eb/n,ea:this.ea/n,et:this.et/n,pk:this.pk,cl:this.cl});this.reset();}}
@@ -694,6 +730,10 @@ function updateLive() {
   if (S.clips) w.push(`Clipping in ${S.clips} frame${S.clips > 1 ? 's' : ''}: Lmax and Lpeak are lower bounds`);
   if (!liveCal) w.push('Live not calibrated: levels are dBFS');
   $('lwarn').textContent = w.join('. ');
+  if (REC.on) {
+    const s = REC.n / REC.rate, mb = REC.n * 2 / 1e6, mm = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+    $('lrecst').textContent = `\u25CF Recording ${mm(s)} of ${mm(REC_MAX_S)}, ${mb.toFixed(1)} MB`;
+  }
   drawStrip(); drawSpec();
 }
 let liveTimer = 0;
@@ -738,7 +778,7 @@ async function startLive(devId) {
   if (!loaded) { $('lmsg').textContent = 'This browser could not start the audio meter. Open the page from an https address in Chrome.'; stopLive(); return; }
   const src = live.ctx.createMediaStreamSource(live.stream);
   live.node = new AudioWorkletNode(live.ctx, 'meter', { processorOptions: { band: bandFor(live.rate) } });
-  live.node.port.onmessage = e => onFrame(e.data);
+  live.node.port.onmessage = e => { const d = e.data; if (d.pcm) onPcm(d); else onFrame(d); };
   live.an = live.ctx.createAnalyser(); live.an.fftSize = 8192; live.an.smoothingTimeConstant = 0.5;
   src.connect(live.node); src.connect(live.an);
   const mute = live.ctx.createGain(); mute.gain.value = 0; live.node.connect(mute).connect(live.ctx.destination);
@@ -748,7 +788,7 @@ async function startLive(devId) {
   const capRate = st.sampleRate || live.rate;
   $('lstate').innerHTML = '<span class="dot"></span>Listening'; $('liveread').classList.add('on');
   $('lcap').textContent = `${live.label}, ${capRate / 1000} kHz` + (capRate < 90000 ? `. Down-sampled: only sound below about ${Math.floor(capRate * 0.46 / 1000)} kHz is captured.` : '');
-  $('lstart').textContent = 'Stop'; ['lreset', 'lsave'].forEach(i => $(i).disabled = false);
+  $('lstart').textContent = 'Stop'; ['lreset', 'lsave', 'lrec'].forEach(i => $(i).disabled = false);
   $('lcalgo').disabled = live.rate < 90000;
   $('lmsg').textContent = live.rate < 90000 ? 'Live calibration needs 96 kHz or more to hear the 40 kHz calibrator. Use a hand-set offset instead, or calibrate with recordings.' : '';
   showBand();
@@ -756,13 +796,14 @@ async function startLive(devId) {
   clearInterval(liveTimer); liveTimer = setInterval(updateLive, 125);
 }
 function stopLive() {
+  if (REC.on) { REC.lmaxFast = S.lmax; finishRec(); }
   live.running = false; clearInterval(liveTimer);
   try { live.stream && live.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
   try { live.ctx && live.ctx.close(); } catch (e) {}
   try { live.wake && live.wake.release(); } catch (e) {}
   Object.assign(live, { ctx: null, stream: null, node: null, an: null, wake: null });
   $('lstate').innerHTML = '<span class="dot"></span>Stopped'; $('liveread').classList.remove('on');
-  $('lstart').textContent = 'Start'; ['lreset', 'lsave', 'lcalgo'].forEach(i => $(i).disabled = true);
+  $('lstart').textContent = 'Start'; ['lreset', 'lsave', 'lcalgo', 'lrec'].forEach(i => $(i).disabled = true);
 }
 $('lstart').addEventListener('click', () => live.running ? stopLive() : startLive($('ldev').value));
 $('ldev').addEventListener('change', () => { if (live.running) { stopLive(); startLive($('ldev').value); } });
@@ -801,6 +842,90 @@ $('lcalgo').addEventListener('click', () => {
     } catch (e) { $('calmsg').textContent = e.message; }
   }, 6500);
 });
+
+/* ---------- recording ---------- */
+const REC_MAX_S = 120;
+const REC = { on: false, stopping: false, chunks: [], n: 0, max: 0, rate: 0, t0: null, note: '', lmaxFast: 0, last: null };
+const pad2 = v => String(v).padStart(2, '0');
+function stamp(t) {               // 2026-12-11 11:20:05+1300, as the Echo Meter app writes it
+  const o = -t.getTimezoneOffset(), oa = Math.abs(o);
+  return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())} ${pad2(t.getHours())}:${pad2(t.getMinutes())}:${pad2(t.getSeconds())}${o >= 0 ? '+' : '-'}${pad2(Math.floor(oa / 60))}${pad2(oa % 60)}`;
+}
+function startRec() {
+  if (!live.node || REC.on) return;
+  Object.assign(REC, { on: true, stopping: false, chunks: [], n: 0, rate: live.rate, max: Math.round(REC_MAX_S * live.rate), t0: new Date(), note: $('lnote').value.trim().replace(/[\r\n]+/g, ' '), lmaxFast: 0 });
+  resetSession();
+  live.node.port.postMessage({ rec: true });
+  $('lrec').textContent = 'Stop recording'; $('lrec').classList.add('ghost');
+  $('lrecbox').classList.add('hide'); $('lmsg').textContent = 'Recording. Levels below are for the recording so far.';
+}
+function stopRec() {
+  if (!REC.on || REC.stopping) return;
+  REC.stopping = true; REC.lmaxFast = S.lmax;
+  if (live.node) live.node.port.postMessage({ rec: false }); else finishRec();
+}
+function onPcm(d) {
+  if (!REC.on) return;
+  const f = d.pcm, take = Math.min(f.length, REC.max - REC.n);
+  if (take > 0) {
+    const a = new Int16Array(take);
+    for (let i = 0; i < take; i++) { const v = Math.round(f[i] * 32768); a[i] = v > 32767 ? 32767 : v < -32768 ? -32768 : v; }
+    REC.chunks.push(a); REC.n += take;
+  }
+  if (d.end) finishRec();
+  else if (REC.n >= REC.max) { $('lmsg').textContent = `Stopped at the ${REC_MAX_S / 60}-minute limit.`; stopRec(); }
+}
+function wavBlob(pcm, fs, guano) {
+  const g = new TextEncoder().encode(guano), gp = g.length + (g.length & 1), db = pcm.length * 2;
+  const h = new DataView(new ArrayBuffer(44)), w4 = (o, s) => { for (let i = 0; i < 4; i++) h.setUint8(o + i, s.charCodeAt(i)); };
+  w4(0, 'RIFF'); h.setUint32(4, 4 + 24 + 8 + db + 8 + gp, true); w4(8, 'WAVE');
+  w4(12, 'fmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
+  h.setUint32(24, fs, true); h.setUint32(28, fs * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true);
+  w4(36, 'data'); h.setUint32(40, db, true);
+  const gh = new DataView(new ArrayBuffer(8)); 'guan'.split('').forEach((c, i) => gh.setUint8(i, c.charCodeAt(0))); gh.setUint32(4, g.length, true);
+  return new Blob([h.buffer, pcm.buffer, gh.buffer, g, new Uint8Array(gp - g.length)], { type: 'audio/wav' });
+}
+async function finishRec() {
+  if (!REC.on) return;
+  REC.on = false; REC.stopping = false;
+  $('lrec').textContent = 'Record'; $('lrec').classList.remove('ghost'); $('lrecst').textContent = '';
+  const n = REC.n, fs = REC.rate;
+  if (n < 0.25 * fs) { REC.chunks = []; $('lmsg').textContent = 'Recording too short to keep (under 0.25 s).'; return; }
+  const pcm = new Int16Array(n); let o = 0;
+  REC.chunks.forEach(c => { pcm.set(c, o); o += c.length; }); REC.chunks = [];
+  $('lmsg').textContent = 'Measuring the recording...'; await tick();
+  const t = REC.t0, name = `EMSPL_${t.getFullYear()}${pad2(t.getMonth() + 1)}${pad2(t.getDate())}_${pad2(t.getHours())}${pad2(t.getMinutes())}${pad2(t.getSeconds())}.wav`;
+  const x = new Float32Array(n); for (let i = 0; i < n; i++) x[i] = pcm[i] / 32768;
+  const lfast = REC.lmaxFast ? +(dB(REC.lmaxFast) + off()).toFixed(1) : NaN;
+  const meta = { 'Original Filename': name, Timestamp: stamp(t), 'SPL|Offset dB': liveCal ? String(liveCal.offset_db) : 'none', 'SPL|Lmax Fast': String(lfast), _gain: null };
+  const w = { x, fs, meta, name };
+  const r = measureWav(w);
+  r.recorded = true; r.note = REC.note;
+  const [lo, hi] = r.band;
+  const guano = ['GUANO|Version: 1.0', 'Make: Echo Meter SPL web page', `Model: ${live.label || 'unknown microphone'}`, `Original Filename: ${name}`, `Timestamp: ${meta.Timestamp}`,
+    `Samplerate: ${fs}`, `Length: ${(n / fs).toFixed(3)}`, `Note: ${REC.note}`,
+    `SPL|Offset dB: ${meta['SPL|Offset dB']}`, `SPL|Unit: ${r.unit}`, `SPL|Band Hz: ${lo}-${hi}`, `SPL|Leq: ${r.Leq}`, `SPL|Lmax125: ${r.Lmax125}`,
+    `SPL|Lmax Fast: ${meta['SPL|Lmax Fast']}`, `SPL|L90: ${r.L90}`, `SPL|Lpeak: ${r.Lpeak}`, `SPL|Dominant kHz: ${r.dom_kHz}`, `SPL|Clipped %: ${r.clipped_pct}`].join('\n');
+  const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v;
+  const head = [['file', name], ['timestamp', meta.Timestamp], ['microphone', live.label], ['sample_rate_Hz', fs], ['duration_s', (n / fs).toFixed(3)], ['band_Hz', `${lo}-${hi}`],
+    ['offset_dB', meta['SPL|Offset dB']], ['unit', r.unit], ['Leq', r.Leq], ['Lmax125', r.Lmax125], ['Lmax_Fast', lfast], ['L90', r.L90], ['Lpeak', r.Lpeak], ['dominant_kHz', r.dom_kHz], ['clipped_pct', r.clipped_pct], ['note', REC.note]];
+  const csv = ['# Echo Meter SPL recording levels', ...head.map(([k, v]) => `# ${k},${q(v ?? '')}`), `start_s,L125ms_${r.unit.replace(' ', '')}`,
+    ...r.trace.map((v, i) => `${(i * 0.125).toFixed(3)},${v}`)].join('\n');
+  if (REC.last) URL.revokeObjectURL(REC.last.url);
+  const blob = wavBlob(pcm, fs, guano);
+  REC.last = { name, url: URL.createObjectURL(blob), csv, saved: false, bytes: blob.size };
+  lastWav = w; addLog(r); showReading(r);
+  $('lrecname').textContent = name;
+  $('lrecsum').textContent = `${(n / fs).toFixed(1)} s at ${fs / 1000} kHz, ${(blob.size / 1e6).toFixed(1)} MB. Leq ${fmt(r.Leq)}, Lmax 125 ms ${fmt(r.Lmax125)}, Lmax Fast ${fmt(lfast)}, L90 ${fmt(r.L90)}, Lpeak ${fmt(r.Lpeak)} ${r.unit}, in ${bandText(lo, hi)}.` + (r.clipped_pct > 0 ? ' Clipped: Lmax and Lpeak are lower bounds.' : '');
+  $('lrecbox').classList.remove('hide');
+  $('lmsg').textContent = 'Recording measured. It is kept only until you close the page, so download it.';
+}
+function download(url, name) { const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+$('lrec').addEventListener('click', () => REC.on ? stopRec() : startRec());
+$('lrecwav').addEventListener('click', () => { if (!REC.last) return; download(REC.last.url, REC.last.name); REC.last.saved = true; });
+$('lreccsv').addEventListener('click', () => { if (!REC.last) return; const u = URL.createObjectURL(new Blob([REC.last.csv], { type: 'text/csv' })); download(u, REC.last.name.replace(/\.wav$/, '_levels.csv')); setTimeout(() => URL.revokeObjectURL(u), 5000); });
+$('lrecshow').addEventListener('click', () => { location.hash = 'recordings'; setView('recordings'); });
+window.addEventListener('beforeunload', e => { if (REC.on || (REC.last && !REC.last.saved)) { e.preventDefault(); e.returnValue = ''; } });
 
 /* ---------- live charts ---------- */
 function fitCanvas(c) { const r = devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight; if (c.width !== Math.round(W * r)) { c.width = Math.round(W * r); c.height = Math.round(H * r); } const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, W, H); return [g, W, H]; }
